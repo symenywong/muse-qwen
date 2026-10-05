@@ -201,6 +201,15 @@ bool config_is_provisioned(void) {
 }
 
 bool config_setup_complete(void) {
+#if CONFIG_MUSE_QWEN_VM
+    /* Fork: the Qwen-VM backend talks to a LAN server, so it needs no Muse
+     * account, token or BLE pairing. A saved Wi-Fi network is enough to call
+     * setup done, which keeps the device out of the pairing/advertising path. */
+    char ssid[33] = {0};
+    if (config_get_str("ssid", ssid, sizeof(ssid)) && ssid[0]) {
+        return true;
+    }
+#endif
     char value[2] = {0};
     return config_get_str(SETUP_COMPLETE_KEY, value, sizeof(value))
            && value[0] == '1';

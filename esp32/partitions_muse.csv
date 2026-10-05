@@ -25,3 +25,9 @@ ota_0,     app,  ota_0,   0x20000,  4M,
 ota_1,     app,  ota_1,   0x420000, 4M,
 prod_data, data, 0x40,    0x820000, 0x1000,
 prod_bak,  data, 0x41,    0x821000, 0x1000,
+# Fork-local: read-only Noto Sans SC subset (GB2312 CJK, ~2.0 MB) for FreeType
+# subtitles, memory-mapped at runtime (muse_ui.c). Flashed once with the raw .ttf;
+# survives app updates. TrueType (glyf) outlines, NOT CFF/OTF: LVGL's memfs stream
+# crashes in FreeType's CFF index-frame release path on ESP32-S3. Kept below
+# 0x1000000 because flash mmap is 24-bit: 0x822000 + 2M = 0xA22000.
+font,      data, 0x42,    0x822000, 2M,

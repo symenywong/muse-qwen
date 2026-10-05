@@ -43,7 +43,12 @@ if(CONFIG_MUSE_ENABLED)
         "muse_link.c"
         "muse_ble.c")
     if(CONFIG_MUSE_HATCH)
-        list(APPEND srcs "muse_chat.c" "muse_account_api.c" "muse_chat_session.cpp")
+        list(APPEND srcs "muse_chat.c" "muse_account_api.c")
+        if(CONFIG_MUSE_QWEN_VM)
+            list(APPEND srcs "qwen_vm_session.cpp")   # fork: LAN Qwen-VM backend
+        else()
+            list(APPEND srcs "muse_chat_session.cpp")
+        endif()
         list(APPEND embed "test_reply.mp3")   # muse_hatch_mp3_selftest
     else()
         list(APPEND srcs "muse_chat_link.c")   # text replies over Link's session
@@ -87,14 +92,19 @@ if(CONFIG_MUSE_ENABLED)
 elseif(CONFIG_HOMEHUB_VOICE)
     # The Voice PE board uses just the Hatch voice session; the project's main/
     # voice_muse_chat.c stands in for the Muse settings, Wi-Fi and Link hooks.
-    list(APPEND srcs "muse_chat.c" "muse_account_api.c" "muse_chat_session.cpp" "muse_chat_text.c" "muse_text.c")
+    list(APPEND srcs "muse_chat.c" "muse_account_api.c" "muse_chat_text.c" "muse_text.c")
+    if(CONFIG_MUSE_QWEN_VM)
+        list(APPEND srcs "qwen_vm_session.cpp")
+    else()
+        list(APPEND srcs "muse_chat_session.cpp")
+    endif()
     list(APPEND embed "test_reply.mp3")
 endif()
 
 set(muse_priv_requires
-    esp_timer esp_driver_usb_serial_jtag esp_psram nvs_flash
+    esp_timer esp_driver_usb_serial_jtag esp_psram nvs_flash esp_partition
     bt esp-tls mbedtls esp_app_format esp_http_client
-    noise_core minimp3
+    noise_core minimp3 espressif__esp_websocket_client
     esp_lcd esp_adc esp_driver_i2s esp_driver_ledc esp_driver_spi esp_driver_uart esp_wifi
     esp_driver_pcnt)
 list(APPEND muse_priv_requires camera)
@@ -116,4 +126,13 @@ if(CONFIG_MUSE_ENABLED)
     target_compile_definitions(${lvgl_lib} PUBLIC
         "LV_ASSERT_HANDLER_INCLUDE=<stdlib.h>"
         "LV_ASSERT_HANDLER=abort()\;")
+
+    if(CONFIG_LV_USE_FREETYPE)
+        # LVGL's FreeType module (lv_freetype.c) includes <ft2build.h>, but LV's
+        # own CMake never requires the freetype component, so its headers and
+        # library don't reach LVGL's target. Link them on here; the adapter pulls
+        # espressif__freetype in as a public dep once its FreeType support is on.
+        idf_component_get_property(ft_lib espressif__freetype COMPONENT_LIB)
+        target_link_libraries(${lvgl_lib} PRIVATE ${ft_lib})
+    endif()
 endif()

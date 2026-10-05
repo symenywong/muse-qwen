@@ -39,7 +39,15 @@ void muse_hatch_report(muse_hatch_state_t state, const char *detail)
 
 bool muse_hatch_configured(void)
 {
+#if CONFIG_MUSE_QWEN_VM
+    /* Fork: no Muse token or Link pairing. Configured once a Qwen-VM host
+     * exists — the "Muse server" settings row overrides the build default. */
+    char host[MUSE_HOST_MAX + 1] = "";
+    muse_settings_hatch_host(host);
+    return host[0] != '\0' || CONFIG_MUSE_QWEN_VM_HOST[0] != '\0';
+#else
     return muse_settings_hatch_token_len() > 0 || muse_link_hatch_linked();
+#endif
 }
 
 void muse_hatch_test(void)

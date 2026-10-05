@@ -65,3 +65,30 @@ CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
 # actually slept, and how long each power lock kept the chip awake.
 CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
 CONFIG_PM_PROFILING=y
+
+# Fork-local: Qwen-VM thin-client backend (LAN server on the Mac).
+CONFIG_MUSE_QWEN_VM=y
+CONFIG_MUSE_QWEN_VM_HOST="192.168.1.70"
+CONFIG_MUSE_QWEN_VM_PORT=9101
+
+# Fork-local: CJK (Chinese) subtitles. LVGL's built-in fonts are Latin-only, so
+# Chinese replies and transcripts came out as tofu. Render them with FreeType
+# from a Noto Sans SC face flashed to the read-only "font" partition
+# (partitions_muse.csv), memory-mapped at runtime and handed to FreeType through
+# LVGL's in-memory FS driver (letter 'M' = 77). LV_FREETYPE_USE_LVGL_PORT routes
+# FT_New_Face's file reads through lv_fs, which is what makes the mapped buffer
+# look like a font file. muse_ui.c wires freetype onto LVGL's build target.
+CONFIG_LV_USE_FREETYPE=y
+CONFIG_LV_FREETYPE_USE_LVGL_PORT=y
+CONFIG_LV_FREETYPE_CACHE_FT_GLYPH_CNT=512
+CONFIG_LV_USE_FS_MEMFS=y
+CONFIG_LV_FS_MEMFS_LETTER=77
+CONFIG_ESP_LVGL_ADAPTER_ENABLE_FREETYPE=y
+# FreeType renders glyphs on LVGL's draw threads, which makes LVGL require a
+# 32 KB draw-thread stack (lv_conf_internal.h #errors below that). Two draw
+# units x 32 KB would eat internal DMA RAM this board can't spare (the panel
+# driver already drops to 7 KB band buffers to keep Wi-Fi alive), so the stacks
+# go to PSRAM instead. Both deps (SPIRAM, FREERTOS_TASK_CREATE_ALLOW_EXT_MEM)
+# are already on above.
+CONFIG_LV_DRAW_THREAD_STACK_SIZE=32768
+CONFIG_ESP_LVGL_ADAPTER_LVGL_THREAD_STACK_IN_PSRAM=y

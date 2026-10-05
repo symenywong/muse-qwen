@@ -2727,6 +2727,15 @@ void app_run(void) {
         ESP_LOGI(TAG, "no wifi creds, waiting for BLE provision");
     }
 
+#if CONFIG_MUSE_QWEN_VM
+    // Fork: the Qwen-VM backend needs no Muse pairing. Once Wi-Fi is up the
+    // device is usable, so show "ready" instead of lingering on advertising.
+    if (wifi_mgr_is_connected()) {
+        setup_stage_set("ready");
+        ui_set_status("ready");
+    }
+#endif
+
 #if CONFIG_MUSE_ENABLED
     muse_glue_link_ready();
 #endif

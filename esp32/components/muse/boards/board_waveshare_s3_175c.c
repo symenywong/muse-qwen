@@ -29,13 +29,17 @@
 #include "bsp/esp-bsp.h"
 #include "bsp/touch.h"
 #include "driver/gpio.h"
+#include "driver/i2s_std.h"
+#include "driver/i2s_tdm.h"
 #include "esp_check.h"
+#include "esp_codec_dev_defaults.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_log.h"
 #include "esp_lv_adapter.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "muse_audio.h"
 #include "muse_board.h"
 #include "muse_lcd_bands.h"
 #include "muse_mem.h"
@@ -199,10 +203,98 @@ static void display_pause(bool pause)
     }
 }
 
+/*
+ * The 1.75C's ES7210 only drives its mics over a 4-slot TDM frame: the two
+ * slots the BSP's standard-I2S setup asks for read back as pure noise floor,
+ * so capture comes out silent. The ES8311 speaker still wants standard I2S,
+ * and both share this port's MCLK/BCLK/WS, so the bus is built here instead of
+ * via bsp_audio_init(): RX as 4-slot TDM, TX as standard stereo, matching the
+ * board's own vendor capture driver. esp_codec_dev widens the speaker's two
+ * slots to fit the mic's wider frame when both are opened (mic first, in
+ * muse_audio.c open_codecs()).
+ */
 static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t *mic)
 {
-    *spk = bsp_audio_codec_speaker_init();
-    *mic = bsp_audio_codec_microphone_init();
+    *spk = NULL;
+    *mic = NULL;
+
+    i2s_chan_handle_t tx = NULL, rx = NULL;
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(CONFIG_BSP_I2S_NUM, I2S_ROLE_MASTER);
+    chan_cfg.auto_clear = true;
+    ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &tx, &rx), TAG, "i2s channels");
+
+    i2s_std_config_t tx_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(MUSE_AUDIO_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = BSP_I2S_MCLK, .bclk = BSP_I2S_SCLK, .ws = BSP_I2S_LCLK,
+            .dout = BSP_I2S_DOUT, .din = I2S_GPIO_UNUSED,
+            .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false },
+        },
+    };
+    i2s_tdm_config_t rx_cfg = {
+        .clk_cfg = I2S_TDM_CLK_DEFAULT_CONFIG(MUSE_AUDIO_RATE),
+        .slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO,
+                        I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3),
+        .gpio_cfg = {
+            .mclk = BSP_I2S_MCLK, .bclk = BSP_I2S_SCLK, .ws = BSP_I2S_LCLK,
+            .dout = I2S_GPIO_UNUSED, .din = BSP_I2S_DSIN,
+            .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false },
+        },
+    };
+    esp_err_t err = i2s_channel_init_std_mode(tx, &tx_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "i2s tx std init: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = i2s_channel_init_tdm_mode(rx, &rx_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "i2s rx tdm init: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    audio_codec_i2s_cfg_t data_cfg = { .port = CONFIG_BSP_I2S_NUM, .rx_handle = rx, .tx_handle = tx };
+    const audio_codec_data_if_t *data_if = audio_codec_new_i2s_data(&data_cfg);
+    ESP_RETURN_ON_FALSE(data_if, ESP_FAIL, TAG, "i2s data if");
+
+    i2c_master_bus_handle_t i2c = bsp_i2c_get_handle();
+    const audio_codec_gpio_if_t *gpio_if = audio_codec_new_gpio();
+
+    audio_codec_i2c_cfg_t spk_i2c = { .port = BSP_I2C_NUM, .addr = ES8311_CODEC_DEFAULT_ADDR, .bus_handle = i2c };
+    es8311_codec_cfg_t es8311_cfg = {
+        .ctrl_if = audio_codec_new_i2c_ctrl(&spk_i2c),
+        .gpio_if = gpio_if,
+        .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
+        .pa_pin = BSP_POWER_AMP_IO,
+        .pa_reverted = false,
+        .master_mode = false,
+        .use_mclk = true,
+        .hw_gain = { .pa_voltage = 5.0, .codec_dac_voltage = 3.3 },
+    };
+    esp_codec_dev_cfg_t spk_dev = {
+        .dev_type = ESP_CODEC_DEV_TYPE_OUT,
+        .codec_if = es8311_codec_new(&es8311_cfg),
+        .data_if = data_if,
+    };
+    *spk = esp_codec_dev_new(&spk_dev);
+
+    audio_codec_i2c_cfg_t mic_i2c = { .port = BSP_I2C_NUM, .addr = ES7210_CODEC_DEFAULT_ADDR, .bus_handle = i2c };
+    es7210_codec_cfg_t es7210_cfg = {
+        .ctrl_if = audio_codec_new_i2c_ctrl(&mic_i2c),
+        .master_mode = false,
+        /* All four ADCs, so the ES7210 emits its 4-slot TDM frame; the voice
+         * mic is slot 0 (mic_slot in the board struct below). */
+        .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2 | ES7210_SEL_MIC3 | ES7210_SEL_MIC4,
+        .mclk_src = ES7210_MCLK_FROM_PAD,
+        .mclk_div = I2S_MCLK_MULTIPLE_256,
+    };
+    esp_codec_dev_cfg_t mic_dev = {
+        .dev_type = ESP_CODEC_DEV_TYPE_IN,
+        .codec_if = es7210_codec_new(&es7210_cfg),
+        .data_if = data_if,
+    };
+    *mic = esp_codec_dev_new(&mic_dev);
+
     return *spk && *mic ? ESP_OK : ESP_FAIL;
 }
 
@@ -271,7 +363,8 @@ static const muse_board_t s_board = {
     .panel_sleep = panel_sleep,
     .display_pause = display_pause,
     .audio_init = audio_init,
-    .mic_slot = -1,
+    .mic_slot = 0,             /* the voice mic is ES7210 slot 0 (MIC1) of the TDM frame */
+    .mic_channels = 4,         /* ES7210 emits a 4-slot TDM frame, not standard stereo */
     .set_mic_gain = set_mic_gain,
     .poll_buttons = poll_buttons,
 #if !CONFIG_MUSE_BOARD_WAVESHARE_S3_175

@@ -23,6 +23,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_partition.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -457,6 +458,62 @@ static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, uint32_t co
     return l;
 }
 
+/*
+ * Fork-local: a CJK (Chinese) face for the reply and transcript captions. LVGL's
+ * built-in fonts are Latin-only, so Chinese came out as tofu. The glyphs come
+ * from a Noto Sans SC subset (GB2312, ~2.0 MB) flashed to the read-only "font"
+ * partition, mapped into the data address space (XIP, no RAM copy) and handed to
+ * FreeType through LVGL's in-memory FS driver. It is a TrueType (glyf) font, not
+ * CFF/OTF: FreeType's CFF index-frame release path frees a pointer that lies
+ * outside the heap and trips heap_caps_free's assert on this SoC. The subset is
+ * deliberately small: ESP32-S3 flash mmap is 24-bit, so the mapped region must end
+ * under 16 MB, and the partition sits at 0x822000 (see partitions_muse.csv). Made
+ * once at `px` and kept for the process's life; NULL means the partition or
+ * FreeType is unavailable, so callers fall back to the built-in Latin font. Called
+ * from build_screen(), under the display lock.
+ */
+#if CONFIG_LV_USE_FREETYPE && CONFIG_LV_USE_FS_MEMFS
+static const lv_font_t *cjk_font(int px)
+{
+    static lv_font_t *font;
+    static esp_partition_mmap_handle_t map;
+    static lv_fs_path_ex_t path;
+    if (font) {
+        return font;
+    }
+    const esp_partition_t *part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "font");
+    if (!part) {
+        ESP_LOGW(TAG, "no 'font' partition; CJK captions fall back to Latin");
+        return NULL;
+    }
+    const void *base = NULL;
+    esp_err_t merr = esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &base, &map);
+    if (merr != ESP_OK) {
+        /* ESP32-S3 flash mmap is 24-bit: the mapped region must end under 16 MB,
+         * else ESP_ERR_INVALID_ARG. The font partition is sized to stay below it. */
+        ESP_LOGW(TAG, "font mmap (%u B) failed (%s); CJK captions fall back to Latin",
+                 (unsigned)part->size, esp_err_to_name(merr));
+        return NULL;
+    }
+    lv_fs_make_path_from_buffer(&path, LV_FS_MEMFS_LETTER, base, part->size, "ttf");
+    font = lv_freetype_font_create((const char *)&path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, px,
+                                   LV_FREETYPE_FONT_STYLE_NORMAL);
+    if (!font) {
+        ESP_LOGE(TAG, "FreeType face create failed; CJK captions fall back to Latin");
+    } else {
+        ESP_LOGI(TAG, "CJK font: '%s' %u B mapped at %d px", part->label, (unsigned)part->size, px);
+    }
+    return font;
+}
+#else
+static const lv_font_t *cjk_font(int px)
+{
+    (void)px;
+    return NULL;
+}
+#endif
+
 static void show_speaker(bool on)
 {
     /* Off is the one that stands out, like a lit flashlight button. */
@@ -665,7 +722,10 @@ static void build_answer(lv_obj_t *face, int ring_in)
         int d = ring_in - spk_r - 4;   /* just inside the ring, even when swollen */
         spk_x = -(int)sqrtf((float)(d * d - spk_y * spk_y));
     }
-    const lv_font_t *font = &lv_font_unscii_16;
+    const lv_font_t *font = cjk_font(16);
+    if (!font) {
+        font = &lv_font_unscii_16;   /* no CJK face: fall back to the built-in */
+    }
     int cw = lv_font_get_glyph_width(font, 'M', ' ');
     int pitch = lv_font_get_line_height(font) + CAPTION_LINE_SPACE;
 
@@ -869,7 +929,10 @@ static void build_screen(void)
      * these rows, so there's nowhere to put this without covering the face. */
     lv_obj_set_flag(s_name_lbl, LV_OBJ_FLAG_HIDDEN, s_small && !s_tall && s_h < 200);
 
-    s_caption_lbl = make_label(face, font_pick(&lv_font_unscii_16, &lv_font_unscii_8), COLOR_CAPTION);
+    const lv_font_t *cap = cjk_font(16);
+    s_caption_lbl = make_label(face,
+                               cap ? cap : font_pick(&lv_font_unscii_16, &lv_font_unscii_8),
+                               COLOR_CAPTION);
     if (s_small) {
         /* Two lines over the bottom of the face, on a dark band so they stay
          * legible. A tall screen has room to keep them above the mic icon. */

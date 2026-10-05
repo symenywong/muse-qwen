@@ -23,9 +23,12 @@
 #include "esp_err.h"
 
 /*
- * The board's mic and speaker codecs share one duplex I2S bus, so both run at
- * the same format: 16 kHz, 16-bit, 2 slots. This module hides that and
- * exposes mono buffers. Captured audio is high-passed to remove DC and rumble.
+ * The board's mic and speaker codecs share one duplex I2S bus at 16 kHz,
+ * 16-bit. The speaker always uses 2 slots; the mic uses 2 (standard stereo)
+ * or, on boards whose ADC needs it, 4 (TDM), with board->mic_channels and
+ * board->mic_slot selecting the layout and the voice channel. This module
+ * hides that and exposes mono buffers. Captured audio is high-passed to
+ * remove DC and rumble.
  */
 
 #define MUSE_AUDIO_RATE 16000

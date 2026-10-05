@@ -16,6 +16,7 @@ dependencies:
   idf:
     version: ">=5.5"
   espressif/cjson: "~1.7"
+  espressif/esp_websocket_client: "~1.2"   # fork: qwen_vm_session.cpp
   lvgl/lvgl:
     version: "9.5.0"
     public: true
