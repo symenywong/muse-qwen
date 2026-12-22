@@ -46,6 +46,9 @@ factory_test_signing_key.pem
 __pycache__/
 *.pyc
 
+# The cable mirror viewer's virtual environment (tools/muse/requirements-mirror.txt)
+.venv-mirror/
+
 # Android / Gradle build artifacts
 .gradle/
 .idea/

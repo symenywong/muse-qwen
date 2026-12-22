@@ -49,6 +49,11 @@ extern "C" {
 #define MUSE_BTN_ENTER        (1u << 8)
 #define MUSE_BTN_ESCAPE       (1u << 9)
 
+#define MUSE_BTN_POWER_PRESS  (1u << 10)
+#define MUSE_BTN_POWER_RELEASE (1u << 11)
+#define MUSE_BTN_SPEAKER_PRESS (1u << 13)
+#define MUSE_BTN_SPEAKER_RELEASE (1u << 14)
+
 /* Where a button's icon goes on screen: beside the button, inside the panel. */
 typedef struct {
     lv_align_t align;
@@ -61,11 +66,17 @@ typedef struct {
     bool round;             /* circular panel: keep content inside the circle */
     bool touch;             /* no touch: no settings screen, set up over BLE */
     float diagonal_in;      /* screen size; under 2" typing uses a keypad with bigger keys */
+    bool touch_talk;        /* on-screen mic supplies talk edges, alone or beside a talk button */
     bool keyboard;          /* dedicated menu navigation keys */
     const char *talk_button;    /* where the buttons are, for captions: "top" */
     const char *aux_button;     /* "bottom" */
     muse_button_hint_t talk_hint;   /* mic icon; the menu's hints follow both */
     muse_button_hint_t aux_hint;    /* power or menu icon; left out, there's none */
+    /* Optional dedicated POWER and speaker controls, independent of AUX. */
+    const char *power_button;
+    const char *speaker_button;
+    muse_button_hint_t power_hint;
+    muse_button_hint_t speaker_hint;
     int frame_ms;           /* face animation period */
 
     /* Power rails, buses, expanders. Runs first. */
@@ -84,6 +95,8 @@ typedef struct {
 
     /* Codec handles for one duplex, 2-slot I2S bus, not yet opened. */
     esp_err_t (*audio_init)(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t *mic);
+    /* A board with mic_init has no speaker: replies are read, not heard. */
+    esp_err_t (*mic_init)(void);
     int mic_slot;           /* slot carrying the mic (0/1), or -1 to mix both */
     int mic_channels;       /* RX slots the mic codec emits: 0 or 2 = stereo, 4 = TDM (mic_slot picks one) */
     void (*set_mic_gain)(esp_codec_dev_handle_t mic, int db);   /* NULL: esp_codec_dev_set_in_gain */
