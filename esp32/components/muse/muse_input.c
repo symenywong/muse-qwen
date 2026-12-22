@@ -17,6 +17,7 @@
 #include "muse_input.h"
 
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +39,9 @@
 #include "muse_link.h"
 #include "muse_mem.h"
 #include "muse_menu.h"
+#if CONFIG_MUSE_MIRROR
+#include "muse_mirror.h"
+#endif
 #include "muse_settings.h"
 #include "muse_state.h"
 #include "muse_ui.h"
@@ -69,6 +73,15 @@ static const char *TAG = "muse_input";
 
 static QueueHandle_t s_queue;
 static TaskHandle_t s_input;
+#if CONFIG_MUSE_MIRROR
+static atomic_uint s_touch_talk_events;
+
+void muse_input_inject(unsigned events)
+{
+    atomic_fetch_or(&s_touch_talk_events, events);
+    if (s_input) xTaskNotifyGive(s_input);
+}
+#endif
 static bool s_talk_down;
 static bool s_cpu_low;      /* display stopped and the CPU allowed to sleep */
 static volatile bool s_power_off_requested;
@@ -340,6 +353,10 @@ static bool update_power(void)
     static bool paused;
     bool pause = muse_board->display_pause && muse_state_on_battery() && muse_state_asleep()
                  && muse_ui_dark() && muse_voice_resting();
+#if CONFIG_MUSE_MIRROR
+    /* The viewer needs LVGL timers even while the physical screen is dark. */
+    pause = pause && !muse_mirror_connected();
+#endif
     bool want_low = pause && !muse_console_host();
     if (pause == paused && want_low == s_cpu_low) {
         return paused;
@@ -398,7 +415,11 @@ static void input_task(void *arg)
     TickType_t powered = xTaskGetTickCount() - pdMS_TO_TICKS(POWER_MS);
 
     for (;;) {
+#if CONFIG_MUSE_MIRROR
+        unsigned ev = muse_board->poll_buttons() | atomic_exchange(&s_touch_talk_events, 0);
+#else
         unsigned ev = muse_board->poll_buttons();
+#endif
         if (ev & (MUSE_BTN_TALK_PRESS | MUSE_BTN_TALK_RELEASE)) {
             ESP_LOGI(TAG, "talk key:%s%s", ev & MUSE_BTN_TALK_PRESS ? " press" : "",
                      ev & MUSE_BTN_TALK_RELEASE ? " release" : "");
@@ -570,6 +591,12 @@ static void set_face(const char *name)
  */
 static bool console_command(char *line, bool whole)
 {
+#if CONFIG_MUSE_MIRROR
+    if (whole && (!strcmp(line, "mirror") || !strncmp(line, "mirror=", 7))) {
+        muse_mirror_serial_session(line[6] ? atoi(line + 7) : 0);
+        return true;
+    }
+#endif
     if (!strcmp(line, "status")) {
         size_t cap = 1024;   /* long SSID, host and VM names escaped: past 512 */
         char *json = heap_caps_malloc(cap, MUSE_BIG_CAPS);

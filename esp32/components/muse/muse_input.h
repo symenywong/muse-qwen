@@ -46,5 +46,8 @@ typedef struct {
 /* PTT events are posted to `queue` (items are muse_input_event_t). */
 esp_err_t muse_input_start(QueueHandle_t queue);
 
+/* MUSE_BTN_* edges, consumed by the existing input task. */
+void muse_input_inject(unsigned events);
+
 /* Plays the goodbye animation and powers off (from the input task). */
 void muse_input_request_power_off(void);
