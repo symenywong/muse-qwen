@@ -25,6 +25,8 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "muse_board.h"
 #include "muse_mem.h"
@@ -297,6 +299,11 @@ esp_err_t muse_audio_read(int16_t *mono, size_t frames)
 esp_err_t muse_audio_write(const int16_t *mono, size_t frames)
 {
     bool mirror_only = muse_mirror_audio_playback(mono, frames);
+    if (muse_board->mic_init) {
+        (void)mono;
+        vTaskDelay(pdMS_TO_TICKS((frames * 1000 + MUSE_AUDIO_RATE - 1) / MUSE_AUDIO_RATE));
+        return ESP_OK;
+    }
     /* Speaker off still plays silence at the same pace, so captions timed to
      * the audio scroll as if it were heard. */
     bool mute = mirror_only || !muse_settings_speaker_on();
